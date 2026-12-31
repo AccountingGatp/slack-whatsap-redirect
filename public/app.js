@@ -15,27 +15,21 @@ for (const el of document.querySelectorAll("i"))
     '"/></svg>';
 const $ = (id) => document.getElementById(id);
 const modal = document.querySelector("dialog");
-let botMode = false,
-  dashboardKey = "",
-  deployed = null;
 let rules = [],
   key,
   editing = -1,
   channels = [];
 const label = (id) => "#" + (channels.find((c) => c.id === id)?.name || id);
 async function api(action, data) {
-  const headers = dashboardKey
-    ? { Authorization: "Bearer " + dashboardKey }
-    : {};
   const response = await fetch(
     "/api/slack?action=" + action,
     data
       ? {
           method: "POST",
-          headers: { ...headers, "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify(data),
         }
-      : { headers },
+      : {},
   );
   const result = await response.json();
   if (!response.ok) throw Error(result.error || "Reconnect Slack.");
@@ -53,14 +47,9 @@ function badge(el, text, good) {
 function render() {
   $("routes").replaceChildren();
   $("empty").hidden = !!rules.length;
-  const saved = botMode
-    ? JSON.stringify(deployed || [])
-    : localStorage.getItem(key + "-saved") || "[]";
-  $("count").textContent =
-    botMode && !deployed
-      ? "—"
-      : JSON.parse(saved).filter((r) => r.active).length;
-  $("publish").hidden = !botMode && !rules.length && saved === "[]";
+  const saved = localStorage.getItem(key + "-saved") || "[]";
+  $("count").textContent = JSON.parse(saved).filter((r) => r.active).length;
+  $("publish").hidden = !rules.length && saved === "[]";
   $("draft").textContent =
     JSON.stringify(rules) === saved
       ? "Last confirmed configuration"
@@ -101,11 +90,10 @@ function edit(i) {
   editing = i;
   $("title").textContent = i < 0 ? "Add routing" : "Edit routing";
   for (const field of ["source", "destination"]) {
-    if (!botMode)
-      $(field).replaceChildren(
-        new Option("Select a channel", ""),
-        ...channels.map((c) => new Option("#" + c.name, c.id)),
-      );
+    $(field).replaceChildren(
+      new Option("Select a channel", ""),
+      ...channels.map((c) => new Option("#" + c.name, c.id)),
+    );
     $(field).value = rules[i]?.[field] || "";
   }
   $("error").textContent = "";
@@ -117,9 +105,6 @@ document.querySelector("form").onsubmit = (e) => {
   e.preventDefault();
   const source = $("source").value,
     destination = $("destination").value;
-  if (botMode && ![source, destination].every((v) => /^[CG][A-Z0-9]+$/.test(v)))
-    return ($("error").textContent =
-      "Enter Slack channel IDs beginning with C or G.");
   if (source === destination)
     return ($("error").textContent = "Choose different channels.");
   if (
@@ -146,17 +131,13 @@ $("copy").onclick = async () => {
   const snapshot = JSON.stringify(rules);
   try {
     $("notice").textContent = "";
-    const { url } = botMode
-      ? { url: snapshot }
-      : await api("publish", { rules });
+    const { url } = await api("publish", { rules });
     if (snapshot !== JSON.stringify(rules)) return;
     $("url").value = url;
     $("confirm").disabled = false;
     try {
       await navigator.clipboard.writeText(url);
-      $("draft").textContent = botMode
-        ? "Copied. Update SLACK_ROUTES and redeploy."
-        : "Copied. Save this URL in Slack.";
+      $("draft").textContent = "Copied. Save this URL in Slack.";
     } catch {
       $("url").hidden = false;
       $("url").select();
@@ -197,56 +178,7 @@ $("refresh").onclick = refresh;
 badge($("status"), "Disconnected", false);
 try {
   const session = await api("session");
-  if (session.botMode) {
-    botMode = true;
-    const link = $("connect").closest("a");
-    link.hidden = true;
-    if (session.canUnlock) {
-      const unlock = document.createElement("button");
-      unlock.textContent = "Unlock dashboard";
-      link.after(unlock);
-      unlock.onclick = () => document.querySelector("#unlock").showModal();
-    }
-    $("unlockForm").onsubmit = async (e) => {
-      e.preventDefault();
-      dashboardKey = $("password").value;
-      try {
-        const result = await api("session");
-        if (!result.connected) throw Error("Enter the dashboard key.");
-        $("unlock").close();
-        $("password").value = "";
-        link.nextElementSibling.hidden = true;
-        showBot(result);
-        await refresh();
-      } catch (err) {
-        dashboardKey = "";
-        $("unlockError").textContent = err.message;
-      }
-    };
-    for (const id of ["source", "destination"]) {
-      const input = document.createElement("input");
-      input.id = id;
-      input.required = true;
-      input.placeholder = "Channel ID";
-      input.setAttribute("list", "channelIds");
-      $(id).replaceWith(input);
-    }
-    $("publish").querySelector("p").textContent =
-      "Paste the JSON into SLACK_ROUTES in Vercel and redeploy. This replaces all routes. Include every route you want to keep.";
-    $("copy").textContent = "Copy routes JSON";
-    $("url").setAttribute("aria-label", "Routes JSON");
-    $("confirm").hidden = true;
-    $("add").disabled = false;
-    $("hint").textContent =
-      "Add source and destination IDs to prepare a local routing draft.";
-    $("quiet").textContent =
-      "Use Vercel logs or set RELAY_DASHBOARD_KEY and unlock to view forwarding history.";
-    key = "relay:bot:draft";
-    rules = JSON.parse(localStorage.getItem(key) || "[]");
-    badge($("status"), "Bot mode", false);
-    $("name").textContent = "Local draft";
-    render();
-  } else if (session.connected) {
+  if (session.connected) {
     badge($("status"), "Connected", true);
     $("connect").textContent = "Reconnect Slack";
     $("name").textContent = session.name;
@@ -263,19 +195,4 @@ try {
   }
 } catch (err) {
   report(err);
-}
-
-function showBot(session) {
-  $("name").textContent = session.name;
-  badge($("status"), "Connected", true);
-  channels = session.channels;
-  $("channelIds").replaceChildren(
-    ...channels.map((c) => new Option("#" + c.name, c.id)),
-  );
-  deployed = session.deployed;
-  key = "relay:bot:" + session.team;
-  rules =
-    JSON.parse(localStorage.getItem(key) || "null") ??
-    deployed.map((r) => ({ ...r }));
-  render();
 }

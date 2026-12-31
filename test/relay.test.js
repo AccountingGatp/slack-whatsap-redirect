@@ -5,7 +5,6 @@ import { createHmac, randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 
 test("OAuth, pagination, route publishing and signed Slack deliveries", async (t) => {
-  delete process.env.SLACK_BOT_TOKEN;
   for (const name of [
     "SLACK_CLIENT_ID",
     "SLACK_CLIENT_SECRET",
