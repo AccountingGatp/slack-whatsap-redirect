@@ -11,6 +11,8 @@ import { waitUntil } from "@vercel/functions";
 
 export const config = { api: { bodyParser: false }, maxDuration: 60 };
 const {
+  SLACK_BOT_TOKEN: botToken,
+  RELAY_DASHBOARD_KEY: dashboardKey,
   SLACK_CLIENT_ID: id,
   SLACK_CLIENT_SECRET: secret,
   SLACK_SIGNING_SECRET: signing,
@@ -20,6 +22,45 @@ const scopes =
 const fail = (message, status = 400) => {
   throw Object.assign(new Error(message), { status });
 };
+function installedRules() {
+  const pairs = new Set();
+  let list;
+  try {
+    list = JSON.parse(process.env.SLACK_ROUTES || "[]");
+  } catch {
+    fail("Invalid SLACK_ROUTES JSON", 503);
+  }
+  if (!Array.isArray(list) || list.length > 40)
+    fail("Invalid SLACK_ROUTES", 503);
+  return list.map(({ source, destination, active = true }) => {
+    const pair = source + ":" + destination;
+    if (
+      ![source, destination].every(
+        (v) => typeof v === "string" && /^[CG][A-Z0-9]+$/.test(v),
+      ) ||
+      source === destination ||
+      pairs.has(pair) ||
+      typeof active !== "boolean"
+    )
+      fail("Invalid or duplicate channel IDs in SLACK_ROUTES", 503);
+    pairs.add(pair);
+    return { source, destination, active };
+  });
+}
+async function installedBot() {
+  const auth = await slack("auth.test", botToken, {});
+  if (!auth.bot_id || !auth.team_id || !auth.user_id)
+    fail("Expected a workspace bot token", 503);
+  return {
+    token: botToken,
+    team: auth.team_id,
+    bot: auth.user_id,
+    name: auth.team,
+    rules: installedRules()
+      .filter((r) => r.active)
+      .map((r) => [r.source, r.destination]),
+  };
+}
 const key = (purpose) =>
   createHash("sha256")
     .update(purpose + secret)
@@ -198,8 +239,11 @@ export default async function handler(req, res) {
     res.end();
   };
   try {
-    if (!id || !secret || !signing)
-      fail("Configure the three Slack variables and restart the server.", 503);
+    if (!signing || (!botToken && (!id || !secret)))
+      fail(
+        "Set SLACK_SIGNING_SECRET and either SLACK_BOT_TOKEN or the OAuth credentials, then redeploy.",
+        503,
+      );
     const host = req.headers.host;
     const local = /^(localhost|127\.0\.0\.1):\d+$/.test(host);
     const base = (local ? "http://" : "https://") + host;
@@ -227,9 +271,11 @@ export default async function handler(req, res) {
       const raw = Buffer.concat(chunks);
       verify(req.headers, raw);
       const body = JSON.parse(raw);
-      const route = query.get("r") ? open(query.get("r"), "routes") : null;
+      if (botToken && query.has("r")) fail("Use the fixed Events URL", 400);
+      const oauthRoute = query.get("r") ? open(query.get("r"), "routes") : null;
       if (body.type === "url_verification")
         return send({ challenge: body.challenge });
+      const route = botToken ? await installedBot() : oauthRoute;
       if (!route || body.team_id !== route.team)
         fail("Workspace mismatch", 403);
       const e = body.event;
@@ -245,6 +291,55 @@ export default async function handler(req, res) {
         waitUntil(forward(route, body));
       }
       return send({ ok: true });
+    }
+    if (botToken) {
+      const supplied = req.headers.authorization;
+      const digest = (value) => createHash("sha256").update(value).digest();
+      if (!dashboardKey || !supplied) {
+        if (action === "session")
+          return send({
+            botMode: true,
+            locked: true,
+            canUnlock: Boolean(dashboardKey),
+          });
+        fail("Dashboard locked", 403);
+      }
+      if (!timingSafeEqual(digest(supplied), digest("Bearer " + dashboardKey)))
+        fail("Invalid dashboard key", 401);
+      if (!["session", "logs"].includes(action))
+        fail("OAuth disabled in bot mode", 403);
+      const { team, bot, name } = await installedBot();
+      const deployed = installedRules();
+      if (action === "session") {
+        let list = [];
+        try {
+          list = await channels(botToken);
+        } catch (err) {
+          if (err.message !== "missing_scope") throw err;
+        }
+        return send({
+          botMode: true,
+          connected: true,
+          name,
+          team,
+          channels: list,
+          deployed,
+        });
+      }
+      const logs = recent.filter((l) => l.team === team);
+      for (const dest of new Set(deployed.map((r) => r.destination))) {
+        for (const m of await history(botToken, dest, bot)) {
+          const l = m.metadata.event_payload;
+          if (
+            l &&
+            !logs.some(
+              (x) => x.event_id === l.event_id && x.destination === dest,
+            )
+          )
+            logs.push(l);
+        }
+      }
+      return send({ logs: logs.sort((a, b) => b.ts - a.ts).slice(0, 100) });
     }
     if (action === "connect") {
       const state = randomBytes(24).toString("hex");
