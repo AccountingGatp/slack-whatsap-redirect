@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Relay • Slack routing</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <nav>
+        <b class="brand"><i data-icon="relay"></i>Relay</b
+        ><span class="slash">/</span> Slack forwarding
+        <span id="status" class="badge">Checking Slack</span>
+      </nav>
+    </header>
+    <main>
+      <div class="line intro">
+        <div>
+          <h1>Message routing</h1>
+          <p>Automatically forward messages between Slack channels.</p>
+        </div>
+        <a href="/api/slack?action=connect"
+          ><svg viewBox="0 0 24 24" aria-hidden="true">
+            <g stroke-width="4.6" stroke-linecap="round">
+              <path stroke="#36C5F0" d="M3 9h6m0-6v.1" />
+              <path stroke="#2EB67D" d="M15 3v6m6 0h-.1" />
+              <path stroke="#ECB22E" d="M21 15h-6m0 6v-.1" />
+              <path stroke="#E01E5A" d="M9 21v-6m-6 0h.1" />
+            </g></svg
+          ><span id="connect">Connect to Slack</span></a
+        >
+      </div>
+      <div id="notice" role="status"></div>
+      <div class="stats">
+        <section>
+          <i data-icon="workspace"></i>
+          <div>Workspace<strong id="name">Not connected</strong></div>
+        </section>
+        <section>
+          <i data-icon="route"></i>
+          <div>Active routes<strong id="count">0</strong></div>
+        </section>
+        <section>
+          <i data-icon="send"></i>
+          <div>
+            Messages forwarded <small>· Recent</small
+            ><strong id="total">—</strong>
+          </div>
+        </section>
+      </div>
+      <section>
+        <div class="line">
+          <h2><i data-icon="route"></i>Channel routing</h2>
+          <button id="add" disabled>＋ Add routing</button>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Source channel</th>
+                <th>Destination channel</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="routes"></tbody>
+          </table>
+        </div>
+        <div id="empty">
+          <div class="diagram">
+            <i data-icon="hash"></i><span></span><i data-icon="relay"></i
+            ><span></span><i data-icon="hash"></i>
+          </div>
+          <h3>No routes yet</h3>
+          <p id="hint">Connect Slack to create your first channel route.</p>
+        </div>
+        <div id="publish" hidden>
+          <b id="draft"></b>
+          <p>
+            Replace the Request URL in Slack → Event Subscriptions and save.
+            Until then, the previous rules still run.
+          </p>
+          <button id="copy">Copy Events URL</button>
+          <button class="light" id="confirm" disabled>
+            I saved it in Slack
+          </button>
+          <input id="url" aria-label="Slack Events URL" readonly hidden />
+        </div>
+      </section>
+      <section>
+        <div class="line">
+          <h2><i data-icon="history"></i>Forwarding logs</h2>
+          <button class="light" id="refresh" disabled>
+            <i data-icon="refresh"></i> Refresh
+          </button>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Source</th>
+                <th>Destination</th>
+                <th>Message time</th>
+                <th>Status</th>
+                <th>Error</th>
+              </tr>
+            </thead>
+            <tbody id="logs"></tbody>
+          </table>
+        </div>
+        <p id="quiet">Forwarded messages and errors will appear here.</p>
+      </section>
+    </main>
+    <dialog>
+      <form>
+        <h2 id="title">Add routing</h2>
+        <label>Source channel<select id="source" required></select></label>
+        <label
+          >Destination channel<select id="destination" required></select
+        ></label>
+        <p>
+          Invite Relay to both channels first. Everyone in the destination can
+          read forwarded text.
+        </p>
+        <p id="error" role="alert"></p>
+        <div class="actions">
+          <button class="light" type="button" id="cancel">Cancel</button
+          ><button>Save route</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>
